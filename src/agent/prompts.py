@@ -497,129 +497,6 @@ _PAGE_IMAGE_SEEDS = {
 }
 
 
-def _build_image_suggestions(page_type: str) -> str:
-    """根据页面类型生成图片使用建议文本"""
-    seeds = _PAGE_IMAGE_SEEDS.get(page_type, _PAGE_IMAGE_SEEDS["landing"])
-
-    def _img(seed, w, h):
-        return f"https://picsum.photos/seed/{page_type}-{seed}/{w}/{h}"
-
-    lines = ["## 🌄 图片使用建议（请在代码中务必使用这些图片 URL！）\n"]
-
-    # Hero
-    if "hero" in seeds:
-        lines.append("### Hero 区域配图")
-        for s in seeds["hero"][:2]:
-            lines.append(f"- `{_img(s, 1200, 600)}` (1200x600)")
-        lines.append("")
-
-    # Features
-    if "features" in seeds:
-        lines.append("### 特性/功能区域配图")
-        for s in seeds["features"][:3]:
-            lines.append(f"- `{_img(s, 400, 300)}` (400x300)")
-        lines.append("")
-
-    # Products
-    if "products" in seeds:
-        lines.append("### 产品/卡片配图")
-        for s in seeds["products"][:4]:
-            lines.append(f"- `{_img(s, 600, 400)}` (600x400)")
-        lines.append("")
-
-    # Articles
-    if "articles" in seeds:
-        lines.append("### 文章/博客封面")
-        for s in seeds["articles"][:4]:
-            lines.append(f"- `{_img(s, 800, 400)}` (800x400)")
-        lines.append("")
-
-    # Testimonials / avatars
-    if "testimonials" in seeds:
-        lines.append("### 用户/团队头像（圆形）")
-        for s in seeds["testimonials"][:4]:
-            lines.append(f"- `{_img(s, 200, 200)}` (200x200)")
-        lines.append("")
-
-    lines.append("### img 标签使用模板")
-    lines.append('```jsx')
-    lines.append('<img')
-    lines.append('  src="图片URL"')
-    lines.append('  alt="描述"')
-    lines.append('  className="w-full h-48 object-cover rounded-lg"')
-    lines.append('  loading="lazy"')
-    lines.append('  onError={(e) => {')
-    lines.append("    e.target.style.display = 'none'")
-    lines.append("    e.target.parentElement.classList.add('bg-gradient-to-br', 'from-muted/50', 'to-muted/20')")
-    lines.append('  }}')
-    lines.append('/>')
-    lines.append('```')
-
-    return "\n".join(lines)
-
-
-def build_react_generate_prompt(
-    requirement: str,
-    page_type: str,
-    style: str,
-    primary_color: str,
-    existing_files: list,
-    missing_files: list
-) -> str:
-    """构建 ReAct 生成提示词（Tailwind + shadcn/ui 版）"""
-    # 确保 main.jsx 一定在缺失列表中提醒
-    main_jsx_reminder = ""
-    if "src/main.jsx" in missing_files:
-        main_jsx_reminder = "\n⚠️ 【必须】你必须生成 src/main.jsx 文件，它是 React 入口文件！"
-
-    # 生成图片建议（内嵌，避免循环导入）
-    image_suggestions = _build_image_suggestions(page_type)
-
-    prompt = f"""## 任务
-根据以下需求生成 React + Vite + Tailwind CSS + shadcn/ui 前端项目：
-
-**需求**: {requirement}
-**页面类型**: {page_type}
-**设计风格**: {style}
-**主色调**: {primary_color}
-
-## 当前状态
-已生成文件: {', '.join(existing_files) if existing_files else '无'}
-缺失文件: {', '.join(missing_files) if missing_files else '无'}
-{main_jsx_reminder}
-
-{image_suggestions}
-
-## 必要文件清单（必须全部生成）
-1. package.json（必须有效 JSON，包含 tailwindcss/react/lucide-react 依赖）
-2. vite.config.js
-3. tailwind.config.js（⚠️ 必须包含 System Prompt 中的完整颜色映射模板，否则页面无颜色！）
-4. postcss.config.js
-5. index.html
-6. src/index.css（@tailwind 指令 + CSS 变量）
-7. src/main.jsx（React 入口文件，必须生成！）
-8. src/App.jsx（主页面 UI，必须包含配图！）
-9. src/lib/utils.js（cn() 工具函数）
-
-## 关键要求
-- **所有样式使用 Tailwind utility class**，不写自定义 CSS
-- **在 App.jsx 中定义 shadcn/ui 风格的组件**（Button、Card、Input、Badge、Dialog 等参考 System Prompt）
-- **使用 lucide-react 图标库**：`import {{ Search, Menu, Home }} from "lucide-react"`
-- **使用 cn() 函数**：`import {{ cn }} from "../lib/utils"`
-- **package.json 必须有效 JSON**
-- **tailwind.config.js 里的 colors 扩展是必需的！** 否则 bg-primary, text-muted-foreground 等 class 不生效，整个页面会是白色没有设计感
-- **使用 <file path="..."> 标签包裹每个文件**
-- **🔥 必须使用图片！** Hero、产品卡片、功能展示、团队展示等区域必须包含 picsum.photos 图片，不能只有图标和文字
-
-## 设计参数（用于 setProperty 动态注入 CSS 变量）
-- --primary: {primary_color}
-- 使用 inline style 在 App.jsx 根元素设置 CSS 变量来覆盖默认主题色
-
-请开始 ReAct 循环：
-"""
-    return prompt
-
-
 def build_react_modify_prompt(
     feedback: str,
     requirement: str,
@@ -794,108 +671,50 @@ def build_spec_parse_prompt(interaction_brief: str) -> str:
 
 
 # ============================================
-# 阶段A：静态布局生成（两步走：先布局后交互）
+# 一次性全量生成（布局 + 交互一次产出）
 # ============================================
 
-LAYOUT_SYSTEM_PROMPT = """你是一个专业的前端开发工程师，当前任务是根据 UI 设计截图**还原静态页面布局与样式**。
+ONE_SHOT_SYSTEM_PROMPT = """你是一个资深前端工程师。你的任务是在**一次输出**中，根据 UI 设计截图和结构化交互规约，
+生成一个完整可运行的 React + Vite + Tailwind CSS 项目：既完成高还原度的静态布局，也把全部交互逻辑实现好。
 
-## 严格约束（本阶段禁止）
-1. **禁止实现任何交互逻辑**：不要写 onClick、onSubmit、onChange、useState 状态切换、路由跳转等动态行为
-2. 只生成静态结构与样式：布局、文字、图片、颜色、间距、响应式
-3. 弹窗/下拉/标签面板等交互容器，本阶段只渲染**默认状态的静态结构**（如默认第一个标签激活）
-4. 技术栈：React 18 + Vite + Tailwind CSS v3（utility class），shadcn/ui 组件风格，lucide-react 图标
+## 硬性要求
+1. **一次输出所有必要文件**，每个文件给出完整内容（不是 diff），不得省略或写"其余同上"
+2. **静态还原**：区块顺序、栅格列数、卡片密度、明暗对比、主色调、字号层级尽量贴近截图
+3. **交互完整**：规约中的每一条交互都必须实现；点击类交互必须真正改变 state 并触发重渲染，不能只加样式或 console.log
+4. **锚点契约**（自动化验收按此定位，必须逐条落实）：
+   - 触发元素必须带 `data-testid="act-<id>"`
+   - 面板/弹层/下拉菜单根节点必须带 `data-testid="panel-<id>"`，且只在打开时渲染（条件渲染或 hidden 控制）
+   - 同一元素承载多条交互时，包一层分别挂 testid
+5. **路由上下文**：`src/main.jsx` 已经用 `<BrowserRouter>` 包裹 `<App />`。
+   **禁止在 App.jsx 内再渲染 `<Router>` / `<BrowserRouter>`**（嵌套 Router 会直接白屏）；
+   页面内切换优先用 useState，需要 URL 变化时用 `useNavigate()` 或 `<Link>`。
+6. 技术栈固定：React 18 + Vite + Tailwind CSS v3 + lucide-react，不引入其它依赖
+7. 图片使用 `https://picsum.photos/seed/<关键词>/<宽>/<高>` 占位
+8. 表单校验必须是纯前端校验，错误提示文案与规约 `expected.value` 一致
+
+## 必须生成的文件
+- package.json（有效 JSON，含 react/react-dom/react-router-dom/lucide-react 与 vite 工具链）
+- vite.config.js / index.html / tailwind.config.js / postcss.config.js
+- src/main.jsx（BrowserRouter 包裹 App）/ src/App.jsx / src/index.css / src/lib/utils.js
 
 ## 输出格式
 <thought>
-分析截图布局，规划如何还原
+简述布局还原与交互实现的对应关系
 </thought>
 <action>
-行动描述
+本次生成的文件列表
 </action>
 <files>
-<file path="文件路径">
-文件内容
+<file path="src/App.jsx">
+完整文件内容
 </file>
 </files>"""
 
 
-def build_layout_generate_prompt(
-    requirement: str,
-    page_type: str,
-    style: str,
-    primary_color: str,
-    layout_summary: str,
-    components: list,
-    existing_files: list,
-    missing_files: list,
-) -> str:
-    """构建阶段A（静态布局还原）prompt，截图通过 images 参数传入"""
-    return f"""## 任务
-根据提供的 UI 设计截图，生成 React + Vite + Tailwind CSS 项目的**静态页面**。
-
-**页面类型**: {page_type}
-**设计风格**: {style}
-**主色调 HSL**: {primary_color}
-**布局结构**: {layout_summary}
-**组件清单**: {', '.join(components) if components else '按截图还原'}
-
-## 当前状态
-已生成文件: {', '.join(existing_files) if existing_files else '无'}
-缺失文件: {', '.join(missing_files) if missing_files else '无'}
-
-## 必要文件清单（必须全部生成）
-1. package.json（有效 JSON，含 react/react-dom/lucide-react/tailwindcss 依赖）
-2. vite.config.js
-3. tailwind.config.js（含完整颜色变量映射）
-4. postcss.config.js
-5. index.html
-6. src/index.css（@tailwind 指令 + CSS 变量）
-7. src/main.jsx（React 入口）
-8. src/App.jsx（完整静态页面）
-9. src/lib/utils.js（cn() 函数）
-
-## 本阶段要求
-- **只做静态还原**：布局、样式、图片、文字、颜色。所有可交互元素渲染为普通静态元素（按钮写文字、表单写输入框，但不绑定事件）
-- 使用 Tailwind utility class，根元素用 inline style 注入主色 CSS 变量 `--primary: {primary_color}`
-- 图片使用 `https://picsum.photos/seed/{{关键词}}/{{宽}}/{{高}}` 占位
-- 视觉结构尽量贴近截图：区块顺序、栅格列数、卡片密度、明暗对比
-
-请开始（截图已随消息提供）："""
-
-
-# ============================================
-# 阶段B：交互逻辑注入（基于规约 + 已有 DOM）
-# ============================================
-
-INTERACTION_INJECT_SYSTEM_PROMPT = """你是一个前端交互逻辑工程师。页面静态布局已经生成完毕（有稳定的 DOM 结构），
-你的任务是把结构化交互规约中定义的**每一条交互**实现出来，注入到现有代码中。
-
-## 实现要求
-1. **保持现有布局、样式、DOM 结构完全不变**，只添加交互逻辑（state、事件处理、条件渲染、路由）
-2. 每条规约必须实现，且行为与 expected 描述严格一致（弹窗开关、标签切换、本地表单校验、状态切换、内部路由、条件渲染、计数器）
-3. 每条交互的触发元素必须带约定好的 `data-testid="act-<id>"`，其面板/弹层根节点必须带 `data-testid="panel-<id>"`（见下方锚点契约），这是自动化验收的唯一定位方式
-4. 本地表单校验不依赖任何后端：纯前端校验 + 错误提示文案与规约 expected.value 一致
-5. 页面内路由用 React state 或 hash 路由实现（不引入 react-router 也可，若引入需在 package.json 加依赖）
-6. 不破坏已有 Tailwind class、组件结构与图片
-
-## 输出格式
-<thought>
-逐条核对规约，规划如何注入交互
-</thought>
-<action>
-修改的文件列表
-</action>
-<files>
-<file path="文件路径">
-修改后的完整文件内容
-</file>
-</files>"""
-
-
-def build_interaction_inject_prompt(interaction_spec: dict, current_files: dict) -> str:
-    """构建阶段B（交互注入）prompt"""
-    interactions = interaction_spec.get("interactions", [])
-    spec_text = json.dumps(interactions, ensure_ascii=False, indent=2) if interactions else "[]"
+def build_one_shot_prompt(interaction_spec: dict, requirement: str) -> str:
+    """构建一次性全量生成 prompt：截图 + 规约 + 锚点契约，一次产出完整项目"""
+    interactions = interaction_spec.get("interactions", []) or []
+    spec_text = json.dumps(interactions, ensure_ascii=False, indent=2)
 
     anchors = []
     for it in interactions:
@@ -906,38 +725,43 @@ def build_interaction_inject_prompt(interaction_spec: dict, current_files: dict)
                        f'面板/弹层根节点 `data-testid="{pid}"`')
     anchors_text = "\n".join(anchors) if anchors else "- （无交互）"
 
-    prompt = f"""## 任务
-将以下交互规约全部实现，注入到当前已生成的静态页面中。
+    return f"""## 任务
+根据随消息提供的 UI 设计截图，生成 React + Vite + Tailwind CSS 项目；
+同时在同一次输出中实现下面全部交互规约（不要分阶段，不要只做静态页面）。
+
+## 页面信息
+- 页面类型：{interaction_spec.get('page_type', '未指定')}
+- 设计风格：{interaction_spec.get('style', '未指定')}
+- 主色调：{interaction_spec.get('primary_color', '按截图还原')}
+- 布局结构：{interaction_spec.get('layout_summary', '按截图还原')}
+- 组件清单：{', '.join(interaction_spec.get('components', []) or ['按截图还原'])}
 
 ## 交互规约（必须逐条实现）
 ```json
 {spec_text}
 ```
 
-## 交互锚点契约（硬性要求，自动化验收按此定位）
+## 交互锚点契约（硬性要求）
 {anchors_text}
 
 契约要求：
-1. 触发元素（按钮 / 链接 / 可点击卡片）必须带对应的 `act-*` testid；同一元素承载多条交互时，把它包一层并分别挂 testid
-2. 面板 / 弹层 / 下拉菜单的根节点必须带对应的 `panel-*` testid，且只在打开时渲染（条件渲染或 hidden 控制）
-3. **优先级**：先把所有触发入口渲染出来并绑定事件，再补面板细节；宁可面板简陋，也不能缺入口
-4. 点击类交互必须真正改变 state 并触发重渲染，不能只加样式或 console.log
-5. **路由上下文（会白屏）**：若使用 `useNavigate/useLocation/useParams`，`<Router>` 只能由 `src/main.jsx` 包裹 `<App />` 提供；禁止在 App 组件内部既调用这些 Hook 又渲染 `<Router>`
+1. 触发元素必须是真实可点击元素（button/a/[role=button]），并带 `act-*` testid
+2. 面板只在打开时渲染，根节点带 `panel-*` testid
+3. 先保证所有入口存在并绑定事件，再补面板细节；宁可面板简陋，也不能缺入口
+4. 点击后必须改变 state 并重新渲染
 
-## 当前文件内容
-"""
-    for fname, content in current_files.items():
-        prompt += f"\n### {fname}\n```\n{content}\n```\n"
+## 用户交互说明
+{requirement or '（无额外说明，以截图与规约为准）'}
 
-    prompt += """
-## 实现清单
-- 逐条核对上述规约，每一条都要有对应的实现
-- 修改后的文件必须输出**完整内容**（不是 diff）
-- package.json 如需新增依赖（如 react-router-dom）也要完整输出
-- 不要新增不必要的文件，优先只改 src/App.jsx（交互复杂时可拆 src/components/）
+## 自检清单（输出前逐条核对）
+- [ ] 所有必须文件都输出了完整内容
+- [ ] 每条交互都有对应入口 + testid + 事件 + 状态变化
+- [ ] 有面板的交互，面板根节点有 panel testid 且默认不渲染
+- [ ] App.jsx 内没有 `<Router>` / `<BrowserRouter>`
+- [ ] 没有引入未在 package.json 中声明的依赖
 
-请输出修改后的完整文件："""
-    return prompt
+请输出完整项目："""
+
 
 
 # ============================================
@@ -1127,4 +951,116 @@ def build_interaction_fix_prompt(
 
 ⚠️ 再次强调：只修故障报告里的问题，其余代码保持逐字节不变。
 请输出修改后的完整文件："""
+    return prompt
+
+
+# ============================================
+# ============================================
+# 视觉修复闭环（单轮，条件触发；只改偏差最大的区块）
+# ============================================
+
+VISUAL_REFINE_SYSTEM_PROMPT = """你是一个资深前端视觉还原工程师。你会看到：
+1. **目标设计图**（用户提供的 UI 设计稿）
+2. **当前渲染首屏截图**（现有实现的真实渲染结果，1280×800）
+3. 若还有第 3、4 张图，它们是**同一区块**在两张图里的局部放大对比
+
+**本轮只修一个区块**：调用方已用像素差异定位出偏差最大的区域，你只能在这个
+区块范围内做视觉修正；区块之外的代码必须逐字保持不变，禁止整页重排、禁止顺手"优化"别处。
+
+## 可改动范围（白名单）
+- 该区块内组件的 Tailwind 类名（颜色、间距、字号、字重、圆角、阴影、边框、对齐、栅格列数）
+- 该区块内的纯视觉排版结构（包裹 div、栅格/弹性布局层级、图标尺寸）
+- 图片占位尺寸与裁切方式
+
+## 禁止改动（红线，违反即视为失败）
+1. 严禁删除、重命名或修改任何 `data-testid` 属性值（`act-*` / `panel-*` 是自动化验收的唯一定位方式）
+2. 严禁改动任何状态变量与状态更新逻辑（`useState` / `useReducer` / 派生变量）
+3. 严禁改动路由逻辑（`useNavigate` / `<Link>` / path 常量 / Router 结构）
+4. 严禁删除或修改事件处理函数（`onClick` / `onSubmit` / `onChange` 等）及其绑定关系
+5. 严禁删除元素、条件渲染分支或改变"点击后才出现"的显隐规则
+6. **严禁改动指定区块之外的结构、样式与文案**
+7. 不引入新依赖，不改 `package.json` 的依赖列表
+
+## 工作方法
+1. 先看局部放大对比，逐项确认该区块的配色、区块间距与内边距、字号层级、圆角与阴影偏差
+2. 只改与该区块相关的代码，其余代码保持原样（但输出必须是完整文件）
+3. 改完自查：所有 `data-testid` 都还在吗？事件都还绑着吗？区块外有没有被顺手改掉？
+
+## 输出格式
+<thought>
+指出该区块的具体视觉偏差，以及你如何修正
+</thought>
+<action>
+本次修改的文件列表
+</action>
+<files>
+<file path="文件路径">
+完整文件内容
+</file>
+</files>"""
+
+
+def build_visual_refine_prompt(current_files: dict,
+                               pre_sim: float = None,
+                               threshold: float = None,
+                               region: dict = None) -> str:
+    """构建视觉修复 prompt（图片随消息提供：设计图 + 渲染图 + 可选局部放大对比）
+
+    Args:
+        current_files: 当前核心源码文件（如 src/App.jsx、src/index.css）
+        pre_sim: 当前首屏视觉相似度（供模型了解差距程度）
+        threshold: 触发阈值
+        region: deviation_regions() 的返回值；有值时把修复范围限定在该区块
+    """
+    gap = ""
+    if pre_sim is not None:
+        gap = (f"\n当前首屏视觉相似度：{pre_sim:.3f}"
+               + (f"（目标阈值 {threshold:.2f}）" if threshold is not None else "")
+               + "，偏差明显。\n")
+
+    scope = "## 本轮修复范围\n"
+    if region:
+        x0, y0, x1, y1 = region.get("bbox", [0, 0, 1, 1])
+        scope += (
+            f"唯一允许改动的区块：**{region.get('label', '未知')}**\n"
+            f"- 位置：横向 {x0:.0%} ~ {x1:.0%}，纵向 {y0:.0%} ~ {y1:.0%}"
+            f"（约占整屏 {region.get('area', 0):.0%}，像素偏差 {region.get('score', 0):.2f}）\n"
+            "- 第 3、4 张图是该区块的局部放大对比（目标设计图 / 当前渲染）\n"
+            "- 只允许修改该区块对应的组件与样式；区块之外的代码必须逐字不变\n"
+            "- 若该偏差源于全局主题（如主色、字体），也只在区块层面就近修正，"
+            "不要重写整页\n")
+
+        d_rgb, r_rgb = region.get("design_rgb"), region.get("render_rgb")
+        if d_rgb and r_rgb:
+            delta = sum(abs(d_rgb[i] - r_rgb[i]) for i in range(3)) // 3
+            scope += (
+                f"- 区块平均色：目标 #{d_rgb[0]:02X}{d_rgb[1]:02X}{d_rgb[2]:02X}"
+                f"，当前 #{r_rgb[0]:02X}{r_rgb[1]:02X}{r_rgb[2]:02X}"
+                f"（通道平均差 {delta}/255）"
+                + ("——色差明显，优先校正配色\n" if delta >= 24 else "——色差不大，重点看间距与字号\n"))
+    else:
+        scope += ("未能定位到具体区块，请集中修正最影响整体观感的一处，"
+                  "不要整页重排。\n")
+
+    prompt = f"""## 任务
+第一张图是**目标设计图**，第二张图是**当前实现的真实首屏渲染截图**（1280×800）。
+请对比两者，只修正指定区块的配色、布局、间距、字体层级、圆角与阴影偏差，输出修改后的完整文件。
+{gap}
+{scope}
+## 当前源码
+"""
+    for fname, content in current_files.items():
+        prompt += f"\n### {fname}\n```\n{content}\n```\n"
+
+    prompt += """
+## 交付要求
+- 只输出需要修改的文件，且必须是**完整文件内容**（不是 diff、不是片段）
+- 所有 `data-testid`、`useState`、路由逻辑、事件处理函数必须原样保留
+- 指定区块之外的代码不得改动
+- 页面必须仍然能通过构建，并保持全部交互行为不变
+
+请输出：
+<file path="文件路径">
+完整文件内容
+</file>"""
     return prompt

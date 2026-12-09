@@ -20,10 +20,15 @@ PREVIEW_PORT_RANGE = (14100, 14200)
 # 创新点：置信度门控的故障甄别与根因归因
 # ============================================
 
-# 复测次数：失败用例用全新 browser context 复测 N 次
-# K 次全失败 → 高置信真故障；有一次通过 → flaky（低置信，不回灌）
-# 复测是主要的检测耗时来源（失败用例要跑 1+K 次），调试时可设 0 跳过
-FAULT_CONFIDENCE_RETEST = int(os.getenv("FAULT_CONFIDENCE_RETEST", "2"))
+# 复测策略：不再无差别复测，只对"低置信/环境类"根因复测，且 K=1。
+# 只复测一次即可区分 flaky（跑一次通过）与真故障，检测耗时从 1+2 降到 1+1。
+# FAULT_RETEST_K=0 可整体关闭复测（调试/计时用）。
+FAULT_RETEST_K = int(os.getenv("FAULT_RETEST_K", "1"))
+
+# 触发复测的根因白名单：环境/超时类天生不确定；element_absent 可能被
+# 动画/异步渲染时序影响。其余（crash/unbound/mismatch/routing）是确定性故障，
+# 复测只会浪费时间，直接进修复队列。
+RETEST_ELIGIBLE_ATTRIBUTIONS = ("env_or_timeout", "element_absent")
 
 # 根因归因类别（比 fault_type 更进一步，回答"为什么坏"）
 ATTRIBUTION_TYPES = [

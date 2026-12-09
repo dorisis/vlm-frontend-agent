@@ -32,7 +32,8 @@ from utils.interaction_constants import (
     INTERACTION_PAGE_TIMEOUT,
     INTERACTION_ACTION_TIMEOUT,
     PREVIEW_PORT_RANGE,
-    FAULT_CONFIDENCE_RETEST,
+    FAULT_RETEST_K,
+    RETEST_ELIGIBLE_ATTRIBUTIONS,
     ATTRIBUTION_TYPES,
     ATTRIBUTION_FIX_STRATEGY,
 )
@@ -73,8 +74,9 @@ class FaultReport:
     evidence: List[str] = field(default_factory=list)  # 降噪后的错误堆栈/console 证据
     dom_snapshot: str = ""                # 关键 DOM 摘要（截断）
     # —— 创新点：置信度门控 + 根因归因 ——
-    confidence: str = "high"              # high=K次复测全失败的真故障; low=flaky（不回灌）
+    confidence: str = "high"              # high=复测未翻案的真故障; low=flaky（不回灌）
     retest_results: List[bool] = field(default_factory=list)  # 复测序列（False=失败）
+    retest_triggered: bool = False        # 是否因根因进入复测（确定性故障不复测）
     attribution: str = ""                 # 根因归因（ATTRIBUTION_TYPES 之一）
     fix_hint: str = ""                    # 归因对应的修复策略提示
     # —— 对照实验支撑：原始材料留存（A/B/C 组反馈表示需要）——
@@ -99,6 +101,10 @@ class InteractionVerifyResult:
     skip_reason: str = ""
     soft_passed: int = 0                  # 选择器断言不成立、但观测到预期效果的用例
     soft_cases: List[dict] = field(default_factory=list)
+    # 增量重验支持：本次实际执行的用例 id 及逐条通过情况（flaky 计为通过）
+    executed_ids: List[str] = field(default_factory=list)
+    case_outcomes: Dict[str, bool] = field(default_factory=dict)
+    retest_triggered: int = 0             # 本次触发的复测次数（指标用）
 
     @property
     def false_positive_count(self) -> int:
@@ -295,19 +301,32 @@ class InteractionVerifier:
 
     # ---------- 主入口 ----------
 
-    def verify(self, workspace: str, spec: dict) -> InteractionVerifyResult:
-        """对已构建项目执行全量交互检测
+    def verify(self, workspace: str, spec: dict,
+               only_ids: Optional[List[str]] = None) -> InteractionVerifyResult:
+        """对已构建项目执行交互检测（全量或指定子集的增量重验）
 
         Args:
             workspace: 项目目录（需已 npm run build 出 dist/）
             spec: 结构化交互规约（含 interactions 列表）
+            only_ids: 仅验证这些用例 id（增量重验）。None=全量。
+                      注意：前置依赖仍按其在完整规约中的顺序复现，
+                      所以子集检测与全量检测对同一条用例的判定是一致的。
         """
         self._workspace = workspace
         result = InteractionVerifyResult()
-        interactions = (spec or {}).get("interactions", [])
-        if not interactions:
+        all_interactions = (spec or {}).get("interactions", [])
+        if not all_interactions:
             result.skipped = True
             result.skip_reason = "交互规约为空，无可检测交互"
+            return result
+
+        # 保留原始索引，用于复现前置操作（prereqs）
+        wanted = set(only_ids) if only_ids is not None else None
+        selected = [(i, it) for i, it in enumerate(all_interactions)
+                    if wanted is None or it.get("id", "") in wanted]
+        if not selected:
+            result.skipped = True
+            result.skip_reason = "增量重验子集为空"
             return result
 
         if not self._ensure_browser():
@@ -318,33 +337,41 @@ class InteractionVerifier:
         server = PreviewServer(workspace, self._log)
         if not server.start():
             # preview 起不来视为全部用例失败（超时类故障）
-            result.total = len(interactions)
+            result.total = len(selected)
             result.failed = result.total
-            for it in interactions:
+            for _idx, it in selected:
+                it_id = it.get("id", "")
                 result.reports.append(FaultReport(
-                    interaction_id=it.get("id", ""),
+                    interaction_id=it_id,
                     fault_type="timeout",
                     description="vite preview 服务器无法启动，页面不可达",
                     expected=it.get("expected", {}),
                     actual="页面加载失败",
+                    attribution="env_or_timeout",
                 ).to_dict())
+                result.executed_ids.append(it_id)
+                result.case_outcomes[it_id] = False
             self._close()
             return result
 
         # 故障截图目录（B 组 VLM 评审需要"看到"故障现场）
         self._fault_dir = os.path.join(workspace, ".faults")
         try:
-            for idx, it in enumerate(interactions):
+            for pos, (idx, it) in enumerate(selected):
+                it_id = it.get("id", "")
+                prereqs = all_interactions[:idx]
                 # 前置依赖：像 Logout 这类入口只在前一步（点头像菜单）之后才渲染，
                 # 每条用例独立 context 时必须能复现前置操作
-                report = self._run_single(server.url, it, interactions[:idx])
+                report = self._run_single(server.url, it, prereqs)
                 result.total += 1
+                result.executed_ids.append(it_id)
                 if report is None:
                     result.passed += 1
+                    result.case_outcomes[it_id] = True
                     if it.get("_soft_pass"):
                         result.soft_passed += 1
                         result.soft_cases.append({
-                            "interaction_id": it.get("id", ""),
+                            "interaction_id": it_id,
                             "reason": it.get("_soft_pass", ""),
                         })
                     continue
@@ -355,30 +382,45 @@ class InteractionVerifier:
                         getattr(report, "actual", "") or ""):
                     self._attribute_fault(report, it)
                     report.confidence = "high"
+                    report.retest_triggered = False
                     base = report.to_dict()
                     result.failed += 1
                     result.reports.append(base)
-                    for rest in interactions[idx + 1:]:
+                    result.case_outcomes[it_id] = False
+                    for _rest_idx, rest in selected[pos + 1:]:
                         cloned = dict(base)
-                        cloned["interaction_id"] = rest.get("id", "")
+                        rest_id = rest.get("id", "")
+                        cloned["interaction_id"] = rest_id
                         result.total += 1
+                        result.executed_ids.append(rest_id)
+                        result.case_outcomes[rest_id] = False
                         result.failed += 1
                         result.reports.append(cloned)
                     break
 
-                # —— 置信度门控：首测失败 → 独立 context 复测 K 次 ——
-                report = self._retest_for_confidence(server.url, it, report,
-                                                     interactions[:idx])
-                if report.confidence == "low":
-                    # 复测翻案：flaky 假故障，不回灌修复、不计入故障统计
-                    result.flaky_cases.append(report.to_dict())
-                    self._log(f"  [门控] {it.get('id')} 复测翻案，判定为 flaky 假故障，已过滤",
-                              "INFO")
-                    continue
-
-                # —— 根因归因：从"失败"升级为"为什么失败" ——
+                # —— 根因归因（先归因，再决定要不要复测）——
                 self._attribute_fault(report, it)
+
+                # —— 按根因触发的置信度门控 ——
+                # 只有"环境/超时类"和"元素缺失"才可能被时序影响，复测 K 次；
+                # 崩溃/事件未绑定/内容不符/渲染不符/路由损坏是确定性故障，
+                # 复测必然再次失败，直接进修复队列。
+                if (FAULT_RETEST_K > 0
+                        and report.attribution in RETEST_ELIGIBLE_ATTRIBUTIONS):
+                    result.retest_triggered += 1
+                    report.retest_triggered = True
+                    report = self._retest_for_confidence(
+                        server.url, it, report, prereqs)
+                    if report.confidence == "low":
+                        # 复测翻案：flaky 假故障，不回灌修复、不计入故障统计
+                        result.flaky_cases.append(report.to_dict())
+                        result.case_outcomes[it_id] = True
+                        self._log(f"  [门控] {it_id} ({report.attribution}) 复测翻案，"
+                                  f"判定为 flaky 假故障，已过滤", "INFO")
+                        continue
+
                 result.failed += 1
+                result.case_outcomes[it_id] = False
                 result.reports.append(report.to_dict())
         finally:
             server.stop()
@@ -914,12 +956,14 @@ class InteractionVerifier:
                                prereqs: Optional[List[dict]] = None) -> FaultReport:
         """首测失败后，用全新 browser context 复测 K 次判定故障置信度。
 
-        - K 次全失败 → confidence=high（真故障，回灌修复）
-        - 任一次通过 → confidence=low（flaky 假故障：图片加载慢/动画时序等
+        仅对 RETEST_ELIGIBLE_ATTRIBUTIONS（env_or_timeout / element_absent）
+        的故障调用本方法，K 默认 1：
+        - 复测仍失败 → confidence=high（真故障，回灌修复）
+        - 复测通过   → confidence=low（flaky 假故障：图片加载慢/动画时序等
           运行扰动，不回灌，避免误导修复 Agent 改坏正确代码）
         """
         retest_results: List[bool] = []   # True=通过
-        for _ in range(FAULT_CONFIDENCE_RETEST):
+        for _ in range(FAULT_RETEST_K):
             report = self._run_single(base_url, interaction, prereqs)
             if report is None:
                 retest_results.append(True)

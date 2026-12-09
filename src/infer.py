@@ -9,10 +9,12 @@ import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__)))
 
 from agent import FrontAgent
+from agent.config import VISUAL_SIM_THRESHOLD, VISUAL_SIM_MIN_GAIN
 
 
 def main():
-    parser = argparse.ArgumentParser(description="FrontAgent - 前端代码生成（多模态+交互闭环）")
+    parser = argparse.ArgumentParser(
+        description="FrontAgent - 前端代码生成（多模态 + 交互闭环 + 条件视觉修复）")
     parser.add_argument("--generator", "-g", default="qwen3-coder-plus", help="Generator 代码模型")
     parser.add_argument("--reviewer", "-r", default="qwen3.8-flash", help="Reviewer 模型")
     parser.add_argument("--vl-model", default=None,
@@ -38,6 +40,13 @@ def main():
                              "coder=旧行为")
     parser.add_argument("--interaction-iters", type=int, default=None,
                         help="交互闭环迭代上限（默认取配置）")
+    parser.add_argument("--visual-threshold", type=float, default=VISUAL_SIM_THRESHOLD,
+                        help=f"视觉修复触发阈值：首屏视觉相似度低于该值才触发"
+                             f"一次视觉修复（默认 {VISUAL_SIM_THRESHOLD}，"
+                             f"也可用 VISUAL_SIM_THRESHOLD 环境变量设置）")
+    parser.add_argument("--visual-min-gain", type=float, default=VISUAL_SIM_MIN_GAIN,
+                        help=f"视觉修复被接受所需的最小相似度提升（默认 {VISUAL_SIM_MIN_GAIN}，"
+                             f"用于过滤噪声级改动；也可用 VISUAL_SIM_MIN_GAIN 环境变量设置）")
 
     args = parser.parse_args()
 
@@ -52,6 +61,10 @@ def main():
                 workspace_base=args.workspace,
                 feedback_mode=args.feedback,
                 primary_model=args.primary_model,
+                interaction_max_iterations=(args.interaction_iters
+                                            if args.interaction_iters is not None else 3),
+                visual_sim_threshold=args.visual_threshold,
+                visual_sim_min_gain=args.visual_min_gain,
             )
             print(f"已恢复会话: {args.session}")
             print(f"原始需求: {agent.requirement}")
@@ -92,6 +105,8 @@ def main():
             raw_feedback=args.raw_feedback,
             feedback_mode=args.feedback,
             primary_model=args.primary_model,
+            visual_sim_threshold=args.visual_threshold,
+            visual_sim_min_gain=args.visual_min_gain,
         )
     except ValueError as e:
         print(f"\n❌ 参数校验失败: {e}")
@@ -115,6 +130,14 @@ def main():
     if inter.get("availability_rate") is not None:
         rate = inter["availability_rate"]
         print(f"交互可用率: {rate:.0%} ({inter.get('passed', 0)}/{inter.get('total', 0)})")
+    vis = result.get("visual") or {}
+    if vis.get("visual_fix_triggered"):
+        pre_sim, post_sim = vis.get("pre_visual_sim"), vis.get("post_visual_sim")
+        print(f"视觉修复: 触发=是 接受={vis.get('visual_fix_accepted')} "
+              f"相似度 {('%.3f' % pre_sim) if pre_sim is not None else 'N/A'}"
+              f" → {('%.3f' % post_sim) if post_sim is not None else 'N/A'}")
+    elif vis.get("visual_fix_skip_reason"):
+        print(f"视觉修复: 跳过（{vis['visual_fix_skip_reason']}）")
     print("\n生成的文件:")
     for f in result['files']:
         print(f"  - {f}")

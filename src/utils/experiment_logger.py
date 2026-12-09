@@ -39,8 +39,16 @@ class ExperimentLogger:
         self.log("build", iteration=iteration, success=success,
                  error=error[:300])
 
-    def log_interaction(self, iteration: int, result_dict: dict) -> None:
-        """记录一轮交互检测结果（InteractionVerifyResult.to_dict()）"""
+    def log_interaction(self, iteration: int, result_dict: dict,
+                        duration: float = 0.0, full: bool = True,
+                        phase: str = "verify") -> None:
+        """记录一轮交互检测结果（InteractionVerifyResult.to_dict()）
+
+        Args:
+            duration: 本轮检测耗时（秒），用于统计闭环时间成本
+            full: True=全量验证，False=增量重验（只跑上轮失败用例）
+            phase: verify=常规轮次，regression=增量收敛后的全量回归
+        """
         reports = result_dict.get("reports", [])
         fault_types, attributions = {}, {}
         for r in reports:
@@ -62,6 +70,12 @@ class ExperimentLogger:
             # 假阳性故障占比指标的数据源（置信度门控过滤的 flaky 数）
             false_positives_dropped=result_dict.get("false_positive_count",
                 len(result_dict.get("flaky_cases", []))),
+            # —— 成本指标：每轮耗时 / 全量 or 增量 / 复测触发次数 ——
+            duration=round(duration, 1),
+            full=full,
+            phase=phase,
+            executed=len(result_dict.get("executed_ids", []) or []),
+            retest_triggered=result_dict.get("retest_triggered", 0),
         )
 
     def log_iteration(self, iteration: int, fixed_files: list,

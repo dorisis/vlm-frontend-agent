@@ -3,6 +3,16 @@
 基于 Tailwind CSS + shadcn/ui 组件体系
 """
 
+import os
+
+# ============================================
+# 功能开关
+# ============================================
+
+# 代码质量评审（Reviewer）：每轮生成后都调一次独立模型打分，收益低、成本高。
+# 本科毕设阶段默认关闭；做消融实验时用 ENABLE_REVIEWER=1 打开。
+ENABLE_REVIEWER = os.getenv("ENABLE_REVIEWER", "0") == "1"
+
 # ============================================
 # 默认配置文件
 # ============================================
@@ -59,12 +69,15 @@ DEFAULT_INDEX_HTML = """<!DOCTYPE html>
 
 DEFAULT_MAIN_JSX = """import React from 'react'
 import ReactDOM from 'react-dom/client'
+import { BrowserRouter } from 'react-router-dom'
 import App from './App.jsx'
 import './index.css'
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
-    <App />
+    <BrowserRouter>
+      <App />
+    </BrowserRouter>
   </React.StrictMode>,
 )
 """
@@ -218,11 +231,6 @@ REQUIRED_FILES = [
     "src/index.css",
 ]
 
-# 可选文件（生成了更好）
-OPTIONAL_FILES = [
-    "src/lib/utils.js",
-]
-
 # ============================================
 # 交互规约（结构化 spec）相关常量
 # ============================================
@@ -269,7 +277,8 @@ from utils.interaction_constants import (  # noqa: F401
     INTERACTION_PAGE_TIMEOUT,
     INTERACTION_ACTION_TIMEOUT,
     PREVIEW_PORT_RANGE,
-    FAULT_CONFIDENCE_RETEST,
+    FAULT_RETEST_K,
+    RETEST_ELIGIBLE_ATTRIBUTIONS,
     ATTRIBUTION_TYPES,
     ATTRIBUTION_FIX_STRATEGY,
 )
@@ -277,48 +286,17 @@ from utils.interaction_constants import (  # noqa: F401
 # 交互闭环迭代上限（对应开题"约束最大迭代重试轮次"）
 INTERACTION_MAX_ITERATIONS = 3
 
-# 配色方案（Tailwind 颜色变量版）
-COLOR_SCHEMES = {
-    "blue": {
-        "primary": "222.2 47.4% 11.2%",
-        "primary_fg": "210 40% 98%",
-        "bg": "0 0% 100%",
-        "text": "222.2 84% 4.9%",
-        "tailwind_class": "slate",
-    },
-    "green": {
-        "primary": "142.1 76.2% 36.3%",
-        "primary_fg": "355.7 100% 97.3%",
-        "bg": "0 0% 100%",
-        "text": "240 5.9% 10%",
-        "tailwind_class": "emerald",
-    },
-    "purple": {
-        "primary": "262.1 83.3% 57.8%",
-        "primary_fg": "210 20% 98%",
-        "bg": "0 0% 100%",
-        "text": "224 71.4% 4.1%",
-        "tailwind_class": "violet",
-    },
-    "dark": {
-        "primary": "217.2 91.2% 59.8%",
-        "primary_fg": "222.2 47.4% 11.2%",
-        "bg": "222.2 84% 4.9%",
-        "text": "210 40% 98%",
-        "tailwind_class": "slate",
-    },
-    "warm": {
-        "primary": "24.6 95% 53.1%",
-        "primary_fg": "60 9.1% 97.8%",
-        "bg": "0 0% 100%",
-        "text": "20 14.3% 4.1%",
-        "tailwind_class": "orange",
-    },
-    "elegant": {
-        "primary": "0 0% 9%",
-        "primary_fg": "0 0% 98%",
-        "bg": "0 0% 100%",
-        "text": "0 0% 3.9%",
-        "tailwind_class": "zinc",
-    },
-}
+# 定向修复使用的模型：纯文本模型（故障报告/源码/修复历史都是文本，
+# 用多模态模型属于纯浪费）。调用失败时回退 generator 文本模型，不回落 VLM。
+INTERACTION_FIX_MODEL = os.getenv("INTERACTION_FIX_MODEL", "deepseek-v4-flash")
+
+# 视觉修复闭环：首屏视觉相似度低于阈值才触发（最多 1 轮）
+VISUAL_SIM_THRESHOLD = float(os.getenv("VISUAL_SIM_THRESHOLD", "0.65"))
+
+# 视觉修复的"最小有效提升"：接受条件为 post_sim > pre_sim + MIN_GAIN。
+# 相似度是 64×64 块平均 + 直方图的粗粒度代理，毫厘级波动属于噪声
+# （实测出现过 +0.0001 的"改进"），不做门槛就会把噪声改动固化进代码。
+VISUAL_SIM_MIN_GAIN = float(os.getenv("VISUAL_SIM_MIN_GAIN", "0.001"))
+
+# 视觉修复时送给 VLM 的核心源码文件（只送视觉相关、且无需改动交互逻辑的文件）
+VISUAL_FIX_SOURCE_FILES = ["src/App.jsx", "src/index.css", "tailwind.config.js"]
