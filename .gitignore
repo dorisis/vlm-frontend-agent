@@ -1,0 +1,44 @@
+# 生成产物（体积极大，不入库）
+workspace/
+
+# 基准数据集与评估产物（本地保留，不入库）
+benchmark/
+
+# 运行日志
+Logs/
+*.log
+
+# 密钥与环境配置
+.env
+.env.local
+.env.*.local
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Node
+node_modules/
+.next/
+dist/
+build/
+.vite/
+npm-debug.log*
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 本地临时文件
+*.tmp
+*.bak
+
+# 论文/文档 PDF 不入库
+*.pdf

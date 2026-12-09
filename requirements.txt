@@ -1,0 +1,5 @@
+openai>=1.29
+# openai<1.55 与 httpx>=0.28 不兼容（OpenAI() 构造报 proxies 错误），需锁定
+httpx<0.28
+# 交互检测（Playwright 无头浏览器，安装后需执行: playwright install chromium）
+playwright>=1.40
